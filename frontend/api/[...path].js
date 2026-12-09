@@ -26,8 +26,9 @@ export default async function handler(request, response) {
   const method = (request.method || "GET").toUpperCase();
 
   if (!ALLOWED_METHODS.has(method)) {
-    jsonError(response, 405, "Method not allowed.");
+    applySecurityHeaders(response);
     response.setHeader("Allow", "GET, POST, PATCH");
+    response.status(405).json({ detail: "Method not allowed." });
     return;
   }
 
