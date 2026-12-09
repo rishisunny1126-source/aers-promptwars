@@ -4,9 +4,9 @@ import {translate, type Language, languageNames} from './i18n';
 import {Activity, AlertTriangle, Ambulance, ArrowUpRight, Check, ChevronRight, CloudRain, Crosshair, Package, Radio, RefreshCw, Route, Shield, Siren, Truck, Waves, X} from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
-const API=(import.meta as any).env?.VITE_API_BASE_URL || '/api';
+const API=((import.meta as any).env?.VITE_API_BASE_URL || ((import.meta as any).env?.DEV ? '/api' : '')).replace(/\/+$/, '');
 type AnyRow=Record<string,any>;
-async function api(path:string,options?:RequestInit){const r=await fetch(API+path,{headers:{'Content-Type':'application/json'},...options});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Request failed');return data;}
+async function api(path:string,options?:RequestInit){if(!API)throw new Error('Production API URL is not configured. Set VITE_API_BASE_URL to the backend URL ending in /api.');const r=await fetch(API+path,{headers:{'Content-Type':'application/json'},...options});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Request failed');return data;}
 export default function App(){
  const [lang,setLang]=useState<Language>(()=>(localStorage.getItem('aers-language') as Language)||'en');
  const t=(key:string)=>translate(lang,key);

@@ -17,15 +17,15 @@ All three portals currently share the demonstration backend and SQLite database.
 ## Architecture
 - React + Vite + TypeScript frontend (`frontend/`)
 - FastAPI + Pydantic backend (`backend/app/`)
-- SQLite operational store (`data/aers.db`, created at runtime)
+- SQLite local development; Supabase PostgreSQL for the protected Vercel preview
 - Deterministic emergency extraction fallback and priority rules
 - Transactional stock reservations and explicit mission approval
 - NetworkX synthetic road graph; route edges and geometry are labelled simulated
 - Open-Meteo live weather integration with cached/unavailable states
-- Optional Groq JSON extraction; disabled unless both key and model are configured
+- Optional Gemini/Groq structured extraction adapters; hosted inference is disabled unless enabled with a provider key and model
 
 ## Requirements
-- Python 3.10+ (tested in this build environment with 3.13.5)
+- Python 3.12+
 - Node.js 20+ (tested with 22.16.0)
 - npm
 
@@ -63,8 +63,8 @@ Open http://127.0.0.1:5173. API docs: http://127.0.0.1:8000/docs.
 ## API keys and environment setup
 The repository includes `.env.example` with clearly marked placeholders for Groq, Gemini and OpenRouteService. The Windows launcher copies it to `.env` on first run. **Do not paste real keys into source files or commit `.env`.**
 
-- **Groq:** the only hosted AI provider currently implemented. Replace `PASTE_GROQ_API_KEY_HERE` and `PASTE_GROQ_MODEL_ID_HERE` in `.env`, then set `ENABLE_HOSTED_AI=true`. Until both values are configured, AERS uses deterministic local extraction. Check your account's current model availability, limits and pricing before use; do not assume hosted inference is free.
-- **Gemini:** reserved placeholder only; no Gemini client/fallback is implemented yet. Adding a key does not activate it.
+- **Groq:** implemented as a structured-extraction provider. Configure `GROQ_API_KEY` and `GROQ_MODEL` in `.env`, then set `ENABLE_HOSTED_AI=true`. Until a provider key and model are configured, AERS uses deterministic local extraction. Check current model availability, limits and pricing before use.
+- **Gemini:** implemented as the preferred structured-extraction provider when `GEMINI_API_KEY` and `GEMINI_MODEL` are both configured. Groq is used as the next provider when Gemini is not configured.
 - **OpenRouteService:** reserved placeholder only; live road routing is not implemented. The displayed route network remains synthetic.
 - **Weather:** Open-Meteo is used without an API key when `ENABLE_LIVE_WEATHER=true`; if unavailable, the app returns a cached observation or an explicit unavailable state.
 
@@ -79,7 +79,7 @@ Use only synthetic or non-sensitive test reports with hosted AI. Never send vict
 - Facilities, inventory, vehicles, example incidents and road graph are synthetic and unverified.
 - Road graph and route ETAs are illustrative; they are not suitable for real navigation.
 - Weather is an area-level forecast, not proof of road flooding or hazard presence.
-- No production authentication, RBAC, real responder integration, live fleet telemetry, real dispatch, offline sync, image analysis, voice SOS or real delivery attestation.
+- The preview uses Vercel SSO protection, but AERS does not yet have application login, per-user RBAC, citizen-owned incident privacy or department-scoped responder authorization. No real dispatch, live fleet telemetry, offline sync, image analysis, voice SOS or real delivery attestation.
 - Gemini backup, Nominatim reverse geocoding, Overpass facility discovery and OpenRouteService route acquisition are not implemented in this MVP; their `.env` values are placeholders only.
 - OSM map tiles require internet access and must be used under the tile provider usage policy.
 - Vehicle movement is deterministic and advances through the Simulation page; it is not real GPS telemetry. Resource capacity uses a simplified one-unit-per-capacity-unit demonstration convention; this is not a validated load-planning model.
