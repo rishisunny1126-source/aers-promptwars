@@ -62,14 +62,37 @@ export default async function handler(request, response) {
   }
 
   try {
-    const incomingUrl = new URL(request.url || "/api", `https://${host || "aers-web.local"}`);
+    const incomingUrl = new URL(
+      request.url || "/api",
+      `https://${host || "aers-web.local"}`
+    );
     if (!incomingUrl.pathname.startsWith("/api/")) {
       jsonError(response, 404, "API route not found.");
       return;
     }
 
-    const apiPath = incomingUrl.pathname.slice("/api".length);
-    const upstreamUrl = new URL(`/api${apiPath}`, API_ORIGIN);
+    // Vercel maps /api/:path* to this catch-all function. Prefer its
+    // framework-parsed route parameter, with the original URL as a fallback.
+    const routePath = request.query?.path;
+    const routeSegments = Array.isArray(routePath)
+      ? routePath
+      : typeof routePath === "string"
+        ? routePath.split("/")
+        : incomingUrl.pathname.slice("/api/".length).split("/");
+
+    if (
+      routeSegments.length === 0 ||
+      routeSegments.some((segment) => {
+        const value = String(segment);
+        return !value || value === "." || value === ".." || value.includes("\\0");
+      })
+    ) {
+      jsonError(response, 400, "Invalid API path.");
+      return;
+    }
+
+    const apiPath = routeSegments.map((segment) => encodeURIComponent(String(segment))).join("/");
+    const upstreamUrl = new URL(`/api/${apiPath}`, API_ORIGIN);
     upstreamUrl.search = incomingUrl.search;
 
     const headers = new Headers();
