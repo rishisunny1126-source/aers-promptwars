@@ -2,11 +2,12 @@ import json
 from contextlib import asynccontextmanager
 from typing import Optional, Literal
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 from .config import APP_NAME, APP_ENV, CORS_ORIGINS, DATABASE_URL, DEMO_LATITUDE, DEMO_LONGITUDE, ENABLE_LIVE_WEATHER, ENABLE_HOSTED_AI, GROQ_API_KEY, GROQ_MODEL, GEMINI_API_KEY, GEMINI_MODEL
 from .db import connect, init_db
+from .security import secure_request
 from .engine import now, uid, log, seed, understand, priority, dashboard, route_between, NODES, in_demo_region
 
 @asynccontextmanager
@@ -31,17 +32,8 @@ app.add_middleware(
  allow_headers=["Content-Type","Authorization","X-Request-ID"],
 )
 @app.middleware("http")
-async def security_headers(request, call_next):
- response = await call_next(request)
- response.headers["X-Content-Type-Options"] = "nosniff"
- response.headers["X-Frame-Options"] = "DENY"
- response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
- response.headers["Permissions-Policy"] = "geolocation=(self), camera=(), microphone=()"
- if APP_ENV.lower() == "production":
-  response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
- if request.url.path.startswith("/api/"):
-  response.headers["Cache-Control"] = "no-store"
- return response
+async def security_headers_and_rate_limits(request, call_next):
+ return await secure_request(request, call_next)
 
 
 class ReportedFacts(BaseModel):
@@ -64,14 +56,17 @@ class EmergencyAnalysis(BaseModel):
  requires_human_review:bool=True
  analysis_source:str='hosted_ai'
 
-class RequestedResource(BaseModel):
+class StrictInputModel(BaseModel):
+ model_config = {"extra": "forbid", "str_strip_whitespace": True}
+
+class RequestedResource(StrictInputModel):
  resource_type:Literal['drinking_water','food_packets','medical_kit','ambulance','rescue_boat','blankets','shelter_capacity','generator','general_relief']
  quantity:float=Field(gt=0,le=10000000)
  unit:str=Field(default='units',max_length=30)
-class IncidentIn(BaseModel):
+class IncidentIn(StrictInputModel):
  description:str=Field(min_length=8,max_length=3000)
  latitude:float; longitude:float
- category:Optional[str]=None
+ category:Optional[Literal['flood','fire','medical_emergency','road_accident','cyclone','food_shortage','drinking_water_shortage','shelter_requirement','infrastructure_failure','other','unknown']]=None
  affected_people:Optional[int]=Field(default=None,ge=0,le=1000000)
  injured_people:Optional[int]=Field(default=None,ge=0,le=100000)
  requested_resources:list[RequestedResource]=Field(default_factory=list,max_length=12)
@@ -86,8 +81,8 @@ class IncidentIn(BaseModel):
  def lon_ok(cls,v):
   if not -180<=v<=180: raise ValueError('Longitude must be between -180 and 180')
   return v
-class RoadEvent(BaseModel): edge_id:str=Field(min_length=3,max_length=12)
-class DeliveryIn(BaseModel): confirmed_by:str=Field(min_length=2,max_length=80); confirmation_reference:str=Field(min_length=3,max_length=100); delivered_items:dict[str,float]
+class RoadEvent(StrictInputModel): edge_id:str=Field(min_length=3,max_length=12)
+class DeliveryIn(StrictInputModel): confirmed_by:str=Field(min_length=2,max_length=80); confirmation_reference:str=Field(min_length=3,max_length=100); delivered_items:dict[str,float]=Field(default_factory=dict,max_length=12)
 
 @app.get('/api/health')
 def health(): return {"status":"ok","app":APP_NAME,"mode":"simulation","timestamp":now()}
@@ -386,13 +381,11 @@ def simulation_tick():
 @app.get('/api/simulation/status')
 def simulation_status(): return {"enabled":True,"mode":"simulation","road_graph":"synthetic","nodes":len(NODES)}
 @app.get('/api/events')
-def events(limit:int=100):
- limit=max(1,min(limit,300))
+def events(limit:int=Query(default=100,ge=1,le=300)):
  with connect() as c: return [dict(r) for r in c.execute('SELECT * FROM agent_events ORDER BY id DESC LIMIT ?',(limit,))]
 
 @app.get('/api/weather')
-async def weather(latitude:float=DEMO_LATITUDE,longitude:float=DEMO_LONGITUDE):
- if not (-90<=latitude<=90 and -180<=longitude<=180): raise HTTPException(422,'Invalid coordinates')
+async def weather(latitude:float=Query(default=DEMO_LATITUDE,ge=-90,le=90),longitude:float=Query(default=DEMO_LONGITUDE,ge=-180,le=180)):
  if ENABLE_LIVE_WEATHER:
   try:
    async with httpx.AsyncClient(timeout=7) as client:
@@ -415,9 +408,9 @@ def map_data():
  with connect() as c:
   return {"nodes":[{"id":n,"latitude":v[0],"longitude":v[1]} for n,v in NODES.items()],"facilities":[dict(x) for x in c.execute('SELECT * FROM facilities')],"vehicles":[dict(x) for x in c.execute('SELECT * FROM vehicles')],"incidents":[dict(x) for x in c.execute('SELECT * FROM incidents WHERE status NOT IN (\'RESOLVED\',\'CANCELLED\')')],"missions":[{**dict(x),"route_geometry":json.loads(x['route_geometry'])} for x in c.execute("SELECT * FROM missions WHERE status NOT IN ('COMPLETED','CANCELLED')")]}
 
-class InventoryPatch(BaseModel):
+class InventoryPatch(StrictInputModel):
  total_quantity:float=Field(ge=0,le=100000000)
-class VehiclePatch(BaseModel):
+class VehiclePatch(StrictInputModel):
  operational_status:str
  @field_validator('operational_status')
  @classmethod
