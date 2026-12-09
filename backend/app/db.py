@@ -183,10 +183,49 @@ def connect():
         conn.close()
 
 def init_db():
-    if APP_ENV.lower() == "production" and not DATABASE_URL:
-        raise RuntimeError(
-            "AERS production requires DATABASE_URL (PostgreSQL). "
-            "SQLite is only supported for local development and tests."
-        )
-    with connect() as conn:
-        conn.executescript(SCHEMA)
+    """Initialize local schemas or verify the externally migrated production schema."""
+    if APP_ENV.lower() == "production":
+        if not DATABASE_URL:
+            raise RuntimeError(
+                "AERS production requires DATABASE_URL (PostgreSQL). "
+                "SQLite is only supported for local development and tests."
+            )
+
+        required_tables = {
+            "incidents",
+            "requirements",
+            "facilities",
+            "inventory",
+            "vehicles",
+            "missions",
+            "mission_items",
+            "hazards",
+            "agent_events",
+            "deliveries",
+            "weather_snapshots",
+            "rate_limit_buckets",
+            "audit_log",
+        }
+
+        with connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = ?
+                """,
+                ("public",),
+            ).fetchall()
+
+        existing_tables = {row["table_name"] for row in rows}
+        missing_tables = sorted(required_tables - existing_tables)
+        if missing_tables:
+            missing = ", ".join(missing_tables)
+            raise RuntimeError(
+                "Production database schema is incomplete. "
+                f"Apply the Supabase migrations before deploying. Missing: {missing}"
+            )
+        return
+
+    with connect() as connection:
+        connection.executescript(SCHEMA)
