@@ -77,7 +77,20 @@ class IncidentIn(StrictInputModel):
     description: str = Field(min_length=8, max_length=3_000)
     latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
     longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
-    category: Literal[\n        'flood', 'fire', 'medical_emergency', 'road_accident', 'cyclone',\n        'food_shortage', 'drinking_water_shortage', 'shelter_requirement',\n        'infrastructure_failure', 'other', 'unknown', 'auto'\n    ] | None = None
+    category: Literal[
+        "flood",
+        "fire",
+        "medical_emergency",
+        "road_accident",
+        "cyclone",
+        "food_shortage",
+        "drinking_water_shortage",
+        "shelter_requirement",
+        "infrastructure_failure",
+        "other",
+        "unknown",
+        "auto",
+    ] | None = None
     affected_people: int | None = Field(default=None, ge=0, le=1_000_000)
     injured_people: int | None = Field(default=None, ge=0, le=100_000)
     requested_resources: list[RequestedResource] = Field(default_factory=list, max_length=12)
