@@ -62,6 +62,14 @@ CREATE TABLE IF NOT EXISTS deliveries(
  id INTEGER PRIMARY KEY AUTOINCREMENT, mission_id TEXT NOT NULL UNIQUE REFERENCES missions(id),
  confirmation_reference TEXT NOT NULL, confirmed_by TEXT NOT NULL, delivered_items TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rate_limit_buckets(
+ bucket TEXT PRIMARY KEY, window_start REAL NOT NULL, hit_count INTEGER NOT NULL CHECK(hit_count>=0)
+);
+CREATE TABLE IF NOT EXISTS audit_log(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT, action TEXT NOT NULL,
+ entity_type TEXT NOT NULL, entity_id TEXT, details TEXT NOT NULL DEFAULT '{}',
+ ip_hash TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS weather_snapshots(
  id INTEGER PRIMARY KEY AUTOINCREMENT, latitude REAL NOT NULL, longitude REAL NOT NULL,
  weather_payload TEXT NOT NULL, source TEXT NOT NULL, fetched_at TEXT NOT NULL
