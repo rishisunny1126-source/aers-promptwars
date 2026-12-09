@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -76,7 +77,7 @@ class IncidentIn(StrictInputModel):
     description: str = Field(min_length=8, max_length=3_000)
     latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
     longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
-    category: EmergencyType | None = None
+    category: Literal[\n        'flood', 'fire', 'medical_emergency', 'road_accident', 'cyclone',\n        'food_shortage', 'drinking_water_shortage', 'shelter_requirement',\n        'infrastructure_failure', 'other', 'unknown', 'auto'\n    ] | None = None
     affected_people: int | None = Field(default=None, ge=0, le=1_000_000)
     injured_people: int | None = Field(default=None, ge=0, le=100_000)
     requested_resources: list[RequestedResource] = Field(default_factory=list, max_length=12)
@@ -103,7 +104,7 @@ class DeliveryIn(StrictInputModel):
         for resource_type, quantity in values.items():
             if resource_type not in allowed_resources:
                 raise ValueError(f"Unsupported resource type: {resource_type}")
-            if quantity < 0 or quantity > 10_000_000:
+            if not math.isfinite(quantity) or quantity < 0 or quantity > 10_000_000:
                 raise ValueError("Delivered quantities must be between 0 and 10,000,000.")
         return values
 
