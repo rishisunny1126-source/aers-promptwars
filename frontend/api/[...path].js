@@ -1,58 +1,133 @@
 const API_ORIGIN = "https://aers-api-git-deploy-vercel-prep-nous-kods.vercel.app";
+const MAX_BODY_BYTES = 64 * 1024;
+const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH"]);
 
-export default async function handler(req, res) {
-  const method = (req.method || "GET").toUpperCase();
-  if (!["GET", "POST", "PATCH", "OPTIONS"].includes(method)) {
-    res.status(405).json({ detail: "Method not allowed" });
+function applySecurityHeaders(response) {
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("X-Frame-Options", "DENY");
+  response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.setHeader("X-DNS-Prefetch-Control", "off");
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+  );
+  response.setHeader("Cross-Origin-Resource-Policy", "same-site");
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  response.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+}
+
+function jsonError(response, statusCode, detail) {
+  applySecurityHeaders(response);
+  response.status(statusCode).json({ detail });
+}
+
+export default async function handler(request, response) {
+  const method = (request.method || "GET").toUpperCase();
+
+  if (!ALLOWED_METHODS.has(method)) {
+    jsonError(response, 405, "Method not allowed.");
+    response.setHeader("Allow", "GET, POST, PATCH");
     return;
   }
 
   if (method === "OPTIONS") {
-    res.status(204).end();
+    applySecurityHeaders(response);
+    response.status(204).end();
     return;
   }
 
   const bypassSecret = process.env.AERS_API_BYPASS_SECRET;
   if (!bypassSecret) {
-    res.status(503).json({ detail: "AERS API proxy is not configured" });
+    jsonError(response, 503, "The AERS API proxy is not configured.");
+    return;
+  }
+
+  const host = request.headers.host;
+  const origin = request.headers.origin;
+  const isMutation = method === "POST" || method === "PATCH";
+
+  // Same-origin enforcement prevents a third-party site from submitting
+  // state-changing requests through a browser's authenticated preview session.
+  if (isMutation && (!host || origin !== `https://${host}`)) {
+    jsonError(response, 403, "Cross-origin state changes are not allowed.");
+    return;
+  }
+
+  const contentLength = Number(request.headers["content-length"] || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    jsonError(response, 413, "Request body exceeds the 64 KiB limit.");
     return;
   }
 
   try {
-    const incoming = new URL(req.url || "/api", "https://aers-web.local");
-    const apiPath = incoming.pathname.replace(/^\/api(?=\/|$)/, "") || "/";
-    const target = new URL(`/api${apiPath}`, API_ORIGIN);
-    target.search = incoming.search;
+    const incomingUrl = new URL(request.url || "/api", `https://${host || "aers-web.local"}`);
+    if (!incomingUrl.pathname.startsWith("/api/")) {
+      jsonError(response, 404, "API route not found.");
+      return;
+    }
+
+    const apiPath = incomingUrl.pathname.slice("/api".length);
+    const upstreamUrl = new URL(`/api${apiPath}`, API_ORIGIN);
+    upstreamUrl.search = incomingUrl.search;
 
     const headers = new Headers();
-    for (const key of ["accept", "content-type", "authorization", "x-request-id"]) {
-      const value = req.headers[key];
-      if (typeof value === "string") headers.set(key, value);
+    for (const name of ["accept", "content-type", "x-request-id"]) {
+      const value = request.headers[name];
+      if (typeof value === "string") {
+        headers.set(name, value);
+      }
     }
+
+    // Vercel supplies x-real-ip at the edge. Forward it so the API rate limiter
+    // sees the originating client rather than this serverless function.
+    const clientIp = request.headers["x-real-ip"];
+    if (typeof clientIp === "string") {
+      headers.set("x-real-ip", clientIp);
+    }
+
     headers.set("x-vercel-protection-bypass", bypassSecret);
 
     let body;
-    if (method !== "GET" && method !== "HEAD" && req.body !== undefined) {
-      body = typeof req.body === "string" || Buffer.isBuffer(req.body)
-        ? req.body
-        : JSON.stringify(req.body);
+    if (method !== "GET" && method !== "HEAD" && request.body !== undefined) {
+      body = typeof request.body === "string" || Buffer.isBuffer(request.body)
+        ? request.body
+        : JSON.stringify(request.body);
     }
 
-    const upstream = await fetch(target, { method, headers, body, redirect: "manual" });
-    const responseText = await upstream.text();
+    const upstream = await fetch(upstreamUrl, {
+      method,
+      headers,
+      body,
+      redirect: "manual",
+      signal: AbortSignal.timeout(35_000),
+    });
 
-    res.status(upstream.status);
-    res.setHeader(
+    const responseBody = await upstream.text();
+    applySecurityHeaders(response);
+    response.status(upstream.status);
+    response.setHeader(
       "Content-Type",
       upstream.headers.get("content-type") || "application/json"
     );
+
     const cacheControl = upstream.headers.get("cache-control");
-    if (cacheControl) res.setHeader("Cache-Control", cacheControl);
+    if (cacheControl) {
+      response.setHeader("Cache-Control", cacheControl);
+    }
+
     const requestId = upstream.headers.get("x-request-id");
-    if (requestId) res.setHeader("X-Request-ID", requestId);
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.send(responseText);
-  } catch {
-    res.status(502).json({ detail: "AERS API upstream is unavailable" });
+    if (requestId) {
+      response.setHeader("X-Request-ID", requestId);
+    }
+
+    response.send(responseBody);
+  } catch (error) {
+    const isTimeout = error?.name === "TimeoutError";
+    jsonError(
+      response,
+      isTimeout ? 504 : 502,
+      isTimeout ? "The AERS API request timed out." : "The AERS API is temporarily unavailable."
+    );
   }
 }
