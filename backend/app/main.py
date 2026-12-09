@@ -1,38 +1,83 @@
+from __future__ import annotations
+
 import json
 from contextlib import asynccontextmanager
+
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from .config import APP_NAME, APP_ENV, CORS_ORIGINS, DATABASE_URL, DEMO_LATITUDE, DEMO_LONGITUDE, ENABLE_LIVE_WEATHER, ENABLE_HOSTED_AI, GROQ_API_KEY, GROQ_MODEL, GEMINI_API_KEY, GEMINI_MODEL
-from .db import connect, init_db
-from .security import secure_request
+
 from .ai import gemini_analysis, groq_analysis
-from .engine import now, uid, log, seed, understand, priority, dashboard, route_between, NODES, in_demo_region
+from .config import (
+    APP_ENV,
+    APP_NAME,
+    CORS_ORIGINS,
+    DATABASE_URL,
+    DEMO_LATITUDE,
+    DEMO_LONGITUDE,
+    ENABLE_HOSTED_AI,
+    ENABLE_LIVE_WEATHER,
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    GROQ_API_KEY,
+    GROQ_MODEL,
+)
+from .db import connect, init_db
+from .engine import (
+    NODES,
+    dashboard,
+    in_demo_region,
+    log,
+    now,
+    priority,
+    route_between,
+    seed,
+    uid,
+    understand,
+)
+from .schemas import (
+    DeliveryIn,
+    EmergencyAnalysis,
+    IncidentIn,
+    InventoryPatch,
+    RoadEvent,
+    VehiclePatch,
+)
+from .security import secure_request
 
 @asynccontextmanager
-async def lifespan(application):
- init_db(); seed()
- yield
+async def lifespan(_: FastAPI):
+    """Initialize the selected database and synthetic reference data."""
+    init_db()
+    seed()
+    yield
 
-app=FastAPI(
- title=APP_NAME,
- version="0.1.0",
- description="Local-first emergency logistics simulation. Not connected to real emergency services.",
- lifespan=lifespan,
- docs_url=None if APP_ENV.lower()=="production" else "/docs",
- redoc_url=None,
- openapi_url=None if APP_ENV.lower()=="production" else "/openapi.json",
+
+app = FastAPI(
+    title=APP_NAME,
+    version="0.1.0",
+    description=(
+        "Local-first emergency logistics simulation. "
+        "Not connected to real emergency services."
+    ),
+    lifespan=lifespan,
+    docs_url=None if APP_ENV == "production" else "/docs",
+    redoc_url=None,
+    openapi_url=None if APP_ENV == "production" else "/openapi.json",
 )
+
 app.add_middleware(
- CORSMiddleware,
- allow_origins=CORS_ORIGINS,
- allow_credentials=False,
- allow_methods=["GET","POST","PATCH","OPTIONS"],
- allow_headers=["Content-Type","Authorization","X-Request-ID"],
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
+
+
 @app.middleware("http")
-async def security_headers_and_rate_limits(request, call_next):
- return await secure_request(request, call_next)
+async def security_headers_and_rate_limits(request: Request, call_next):
+    return await secure_request(request, call_next)
 
 
 from .schemas import (
