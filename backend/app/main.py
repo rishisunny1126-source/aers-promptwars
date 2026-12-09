@@ -5,7 +5,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from .config import APP_NAME, DEMO_LATITUDE, DEMO_LONGITUDE, ENABLE_LIVE_WEATHER, ENABLE_HOSTED_AI, GROQ_API_KEY, GROQ_MODEL, GEMINI_API_KEY, GEMINI_MODEL
+from .config import APP_NAME, APP_ENV, CORS_ORIGINS, DATABASE_URL, DEMO_LATITUDE, DEMO_LONGITUDE, ENABLE_LIVE_WEATHER, ENABLE_HOSTED_AI, GROQ_API_KEY, GROQ_MODEL, GEMINI_API_KEY, GEMINI_MODEL
 from .db import connect, init_db
 from .engine import now, uid, log, seed, understand, priority, dashboard, route_between, NODES, in_demo_region
 
@@ -14,8 +14,34 @@ async def lifespan(application):
  init_db(); seed()
  yield
 
-app=FastAPI(title=APP_NAME,version="0.1.0",description="Local-first emergency logistics simulation. Not connected to real emergency services.",lifespan=lifespan)
-app.add_middleware(CORSMiddleware,allow_origins=["http://localhost","http://localhost:5173","http://127.0.0.1:5173"],allow_credentials=False,allow_methods=["GET","POST","PATCH","OPTIONS"],allow_headers=["Content-Type"])
+app=FastAPI(
+ title=APP_NAME,
+ version="0.1.0",
+ description="Local-first emergency logistics simulation. Not connected to real emergency services.",
+ lifespan=lifespan,
+ docs_url=None if APP_ENV.lower()=="production" else "/docs",
+ redoc_url=None,
+ openapi_url=None if APP_ENV.lower()=="production" else "/openapi.json",
+)
+app.add_middleware(
+ CORSMiddleware,
+ allow_origins=CORS_ORIGINS,
+ allow_credentials=False,
+ allow_methods=["GET","POST","PATCH","OPTIONS"],
+ allow_headers=["Content-Type","Authorization","X-Request-ID"],
+)
+@app.middleware("http")
+async def security_headers(request, call_next):
+ response = await call_next(request)
+ response.headers["X-Content-Type-Options"] = "nosniff"
+ response.headers["X-Frame-Options"] = "DENY"
+ response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+ response.headers["Permissions-Policy"] = "geolocation=(self), camera=(), microphone=()"
+ if APP_ENV.lower() == "production":
+  response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+ if request.url.path.startswith("/api/"):
+  response.headers["Cache-Control"] = "no-store"
+ return response
 
 
 class ReportedFacts(BaseModel):
@@ -66,7 +92,7 @@ class DeliveryIn(BaseModel): confirmed_by:str=Field(min_length=2,max_length=80);
 @app.get('/api/health')
 def health(): return {"status":"ok","app":APP_NAME,"mode":"simulation","timestamp":now()}
 @app.get('/api/system/status')
-def system_status(): return {"mode":"simulation","hosted_ai":"gemini" if (ENABLE_HOSTED_AI and GEMINI_API_KEY and GEMINI_MODEL) else "groq" if (ENABLE_HOSTED_AI and GROQ_API_KEY and GROQ_MODEL) else "fallback_only","weather":"live_enabled" if ENABLE_LIVE_WEATHER else "disabled","routing":"synthetic_graph","database":"sqlite","warning":"Demonstration only; no real emergency dispatch."}
+def system_status(): return {"mode":"simulation","hosted_ai":"gemini" if (ENABLE_HOSTED_AI and GEMINI_API_KEY and GEMINI_MODEL) else "groq" if (ENABLE_HOSTED_AI and GROQ_API_KEY and GROQ_MODEL) else "fallback_only","weather":"live_enabled" if ENABLE_LIVE_WEATHER else "disabled","routing":"synthetic_graph","database":"postgresql" if DATABASE_URL else "sqlite","warning":"Demonstration only; no real emergency dispatch."}
 @app.get('/api/dashboard')
 def get_dashboard(): return dashboard()
 

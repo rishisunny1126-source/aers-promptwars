@@ -21,7 +21,7 @@ def test_seed_is_synthetic_and_idempotent():
     with connect() as c:
         assert c.execute('select count(*) from facilities').fetchone()[0]==12
         assert c.execute('select count(*) from vehicles').fetchone()[0]==12
-        assert c.execute('select count(*) from facilities where verification_status="UNVERIFIED"').fetchone()[0]==12
+        assert c.execute("select count(*) from facilities where verification_status='UNVERIFIED'").fetchone()[0]==12
 
 def test_telugu_emergency_extraction():
     from app.engine import understand

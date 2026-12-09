@@ -1,7 +1,8 @@
 import sqlite3
+import re
 from pathlib import Path
 from contextlib import contextmanager
-from .config import DATABASE_PATH
+from .config import DATABASE_PATH, DATABASE_URL, APP_ENV
 
 SCHEMA = '''
 PRAGMA foreign_keys=ON;
@@ -71,8 +72,97 @@ CREATE INDEX IF NOT EXISTS idx_inventory_facility ON inventory(facility_id);
 CREATE INDEX IF NOT EXISTS idx_events_created ON agent_events(created_at);
 '''
 
+class _CompatRow:
+    """Small sqlite3.Row-compatible mapping/index interface for psycopg tuples."""
+    def __init__(self, columns, values):
+        self._columns = list(columns)
+        self._values = tuple(values)
+        self._mapping = dict(zip(self._columns, self._values))
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, slice)):
+            return self._values[key]
+        return self._mapping[key]
+
+    def keys(self):
+        return self._columns
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self):
+        return len(self._values)
+
+class _CompatCursor:
+    def __init__(self, cursor=None):
+        self._cursor = cursor
+
+    def _wrap(self, row):
+        if row is None:
+            return None
+        description = self._cursor.description or ()
+        columns = [getattr(item, "name", item[0]) for item in description]
+        return _CompatRow(columns, row)
+
+    def fetchone(self):
+        return self._wrap(self._cursor.fetchone()) if self._cursor else None
+
+    def fetchall(self):
+        return [self._wrap(row) for row in self._cursor.fetchall()] if self._cursor else []
+
+    def __iter__(self):
+        if not self._cursor:
+            return iter(())
+        return (self._wrap(row) for row in self._cursor)
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount if self._cursor else -1
+
+class _PostgresCompatConnection:
+    """Adapt the project's small sqlite-style DB API to PostgreSQL/psycopg 3."""
+    def __init__(self, raw):
+        self.raw = raw
+
+    @staticmethod
+    def _sql(statement):
+        statement = statement.strip()
+        if statement.upper().startswith("PRAGMA "):
+            return None
+        statement = re.sub(r"^BEGIN\s+IMMEDIATE$", "BEGIN", statement, flags=re.IGNORECASE)
+        # The repository uses positional '?' parameters and does not embed literal '?' in SQL.
+        return statement.replace("?", "%s")
+
+    def execute(self, statement, params=()):
+        sql = self._sql(statement)
+        if sql is None:
+            return _CompatCursor()
+        return _CompatCursor(self.raw.execute(sql, params or ()))
+
+    def executescript(self, script):
+        postgres_schema = script.replace("PRAGMA foreign_keys=ON;", "")
+        postgres_schema = postgres_schema.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        for statement in postgres_schema.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def commit(self):
+        self.raw.execute("COMMIT")
+
+    def rollback(self):
+        self.raw.execute("ROLLBACK")
+
 @contextmanager
 def connect():
+    if DATABASE_URL:
+        import psycopg
+        raw = psycopg.connect(DATABASE_URL, autocommit=True, prepare_threshold=None)
+        try:
+            yield _PostgresCompatConnection(raw)
+        finally:
+            raw.close()
+        return
+
     path = Path(DATABASE_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=15, isolation_level=None)
@@ -85,5 +175,10 @@ def connect():
         conn.close()
 
 def init_db():
+    if APP_ENV.lower() == "production" and not DATABASE_URL:
+        raise RuntimeError(
+            "AERS production requires DATABASE_URL (PostgreSQL). "
+            "SQLite is only supported for local development and tests."
+        )
     with connect() as conn:
         conn.executescript(SCHEMA)
