@@ -24,6 +24,8 @@ def isolated_db(tmp_path, monkeypatch):
         "vehicles",
         "facilities",
         "weather_snapshots",
+        "rate_limit_buckets",
+        "audit_log",
     ]
     with db.connect() as connection:
         for table in tables:
